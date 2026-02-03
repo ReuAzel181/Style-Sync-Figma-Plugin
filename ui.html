@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Style Sync Audit</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f8fafc;
+        --surface: #ffffff;
+        --text: #0f172a;
+        --muted: #64748b;
+        --accent: #dc2626;
+        --foreign: #f59e0b;
+        --border: #e2e8f0;
+      }
+      body {
+        font-family: Montserrat, Inter, system-ui, sans-serif;
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+      }
+      body.collapsed .content {
+        display: none;
+      }
+      body.collapsed .header {
+        padding: 12px;
+        border-bottom: none;
+      }
+      body.collapsed .title {
+        font-size: 13px;
+      }
+      body.collapsed .actions #refresh {
+        display: none;
+      }
+      body.collapsed button {
+        padding: 6px 10px;
+      }
+      .container {
+        display: flex;
+        flex-direction: column;
+        height: 100vh;
+      }
+      .header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 12px 14px;
+        border-bottom: 1px solid var(--border);
+        background: var(--surface);
+      }
+      .meta {
+        padding: 6px 14px;
+        font-size: 11px;
+        color: var(--muted);
+        border-bottom: 1px solid var(--border);
+        background: var(--surface);
+      }
+      .actions {
+        display: flex;
+        gap: 8px;
+      }
+      .title {
+        font-size: 14px;
+        font-weight: 600;
+      }
+      button {
+        padding: 6px 10px;
+        border-radius: 5px;
+        border: 1px solid var(--border);
+        background: transparent;
+        color: var(--text);
+        cursor: pointer;
+        font-size: 12px;
+      }
+      .content {
+        display: grid;
+        grid-template-rows: 2fr 1fr;
+        gap: 8px;
+        padding: 12px 14px;
+        overflow: hidden;
+      }
+      .panel {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 10px;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      .panel-title {
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--muted);
+        margin-bottom: 6px;
+      }
+      .list {
+        overflow: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .list::-webkit-scrollbar {
+        width: 6px;
+        height: 6px;
+      }
+      .list::-webkit-scrollbar-thumb {
+        background: #d1d5db;
+        border-radius: 6px;
+      }
+      .row {
+        padding: 8px;
+        border-radius: 5px;
+        border: 1px solid transparent;
+        background: #f1f5f9;
+        cursor: pointer;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .row.selected {
+        border-color: var(--accent);
+        background: rgba(220, 38, 38, 0.12);
+      }
+      .row.active {
+        border-color: var(--text);
+        background: rgba(15, 23, 42, 0.08);
+      }
+      .row.foreign {
+        border-color: var(--foreign);
+        background: rgba(245, 158, 11, 0.12);
+      }
+      .row-title {
+        font-size: 12px;
+        font-weight: 600;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .row-sub {
+        font-size: 11px;
+        color: var(--muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 10px;
+        color: var(--muted);
+      }
+      .row-actions {
+        display: flex;
+        gap: 6px;
+        margin-top: 6px;
+      }
+      .row button {
+        align-self: flex-start;
+        padding: 4px 8px;
+        font-size: 11px;
+      }
+      .empty {
+        font-size: 12px;
+        color: var(--muted);
+        padding: 12px;
+        border: 1px dashed var(--border);
+        border-radius: 6px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <div class="header">
+        <div class="title">Style Sync Audit</div>
+        <div class="actions">
+          <button id="scan">Scan Selection</button>
+          <button id="toggle">Collapse</button>
+        </div>
+      </div>
+      <div class="meta" id="meta"></div>
+      <div class="content">
+        <div class="panel">
+          <div class="panel-title">Unlinked & Foreign Issues</div>
+          <div class="list" id="issues"></div>
+        </div>
+        <div class="panel">
+          <div class="panel-title">Relevant Variables</div>
+          <div class="list" id="variables"></div>
+        </div>
+      </div>
+    </div>
+    <script>
+      const state = {
+        issues: [],
+        variables: [],
+        stats: {
+          nodesScanned: 0,
+          issuesCount: 0,
+          matchesCount: 0,
+        },
+        selectionCount: 0,
+        selectionNames: "",
+        selectedIssueId: null,
+        selectedNodes: [],
+      };
+
+      const issueTypeMap = {
+        fills: "COLOR",
+        strokes: "COLOR",
+        width: "FLOAT",
+        height: "FLOAT",
+        paddingTop: "FLOAT",
+        paddingRight: "FLOAT",
+        paddingBottom: "FLOAT",
+        paddingLeft: "FLOAT",
+        fontSize: "FLOAT",
+        fontFamily: "STRING",
+      };
+
+      const issuesEl = document.getElementById("issues");
+      const variablesEl = document.getElementById("variables");
+      const metaEl = document.getElementById("meta");
+      const scanButton = document.getElementById("scan");
+      const toggleButton = document.getElementById("toggle");
+      let collapsed = false;
+
+      scanButton.addEventListener("click", () => {
+        parent.postMessage({ pluginMessage: { type: "scan-selection" } }, "*");
+      });
+
+      toggleButton.addEventListener("click", () => {
+        collapsed = !collapsed;
+        document.body.classList.toggle("collapsed", collapsed);
+        toggleButton.textContent = collapsed ? "Expand" : "Collapse";
+        parent.postMessage({ pluginMessage: { type: "collapse", collapsed } }, "*");
+      });
+
+      function selectIssue(issueId) {
+        state.selectedIssueId = issueId;
+        parent.postMessage({ pluginMessage: { type: "select-issue", issueId } }, "*");
+        render();
+      }
+
+      function applyVariable(issueId, variableId) {
+        parent.postMessage({ pluginMessage: { type: "apply-variable", issueId, variableId } }, "*");
+      }
+
+      function applySuggestedVariable(issueId) {
+        parent.postMessage({ pluginMessage: { type: "apply-suggested-variable", issueId } }, "*");
+      }
+
+      function renderMeta() {
+        const selectionLabel = state.selectionCount ? `Selection: ${state.selectionCount}` : "Selection: none";
+        const selectionNames = state.selectionNames ? ` · ${state.selectionNames}` : "";
+        metaEl.textContent = `${selectionLabel}${selectionNames} · Scanned: ${state.stats.nodesScanned} · Issues: ${state.stats.issuesCount}`;
+      }
+
+      function renderIssues() {
+        issuesEl.innerHTML = "";
+        const grouped = {};
+        state.issues.forEach((issue) => {
+          if (!grouped[issue.nodeId]) {
+            grouped[issue.nodeId] = {
+              nodeId: issue.nodeId,
+              nodeName: issue.nodeName,
+              unlinked: 0,
+              foreign: 0,
+              items: [],
+            };
+          }
+          grouped[issue.nodeId].items.push(issue);
+          if (issue.kind === "foreign") {
+            grouped[issue.nodeId].foreign += 1;
+          } else {
+            grouped[issue.nodeId].unlinked += 1;
+          }
+        });
+        const orderedGroups = [];
+        state.selectedNodes.forEach((node) => {
+          if (!grouped[node.id]) {
+            grouped[node.id] = {
+              nodeId: node.id,
+              nodeName: node.name,
+              unlinked: 0,
+              foreign: 0,
+              items: [],
+            };
+          }
+          orderedGroups.push(grouped[node.id]);
+        });
+        Object.values(grouped).forEach((group) => {
+          if (orderedGroups.includes(group)) return;
+          orderedGroups.push(group);
+        });
+        if (!orderedGroups.length) {
+          const empty = document.createElement("div");
+          empty.className = "empty";
+          empty.textContent = "Select a node to see issues and suggestions.";
+          issuesEl.appendChild(empty);
+          return;
+        }
+        orderedGroups.forEach((group) => {
+          const row = document.createElement("div");
+          row.className = "row";
+          if (group.foreign > 0 && group.unlinked === 0) row.classList.add("foreign");
+          if (state.selectedNodes.some((node) => node.id === group.nodeId)) row.classList.add("active");
+          const title = document.createElement("div");
+          title.className = "row-title";
+          title.textContent = group.nodeName;
+          const sub = document.createElement("div");
+          sub.className = "row-sub";
+          sub.textContent = `Unlinked ${group.unlinked} · Foreign ${group.foreign}`;
+          row.appendChild(title);
+          row.appendChild(sub);
+          const suggestIssue = group.items.find((item) => item.suggestedVariableId);
+          if (suggestIssue) {
+            const actions = document.createElement("div");
+            actions.className = "row-actions";
+            const suggest = document.createElement("button");
+            suggest.textContent = `Suggest ${suggestIssue.suggestedVariableName}`;
+            suggest.addEventListener("click", (event) => {
+              event.stopPropagation();
+              applySuggestedVariable(suggestIssue.id);
+            });
+            actions.appendChild(suggest);
+            row.appendChild(actions);
+          }
+          row.addEventListener("click", () => {
+            const firstIssue = group.items[0];
+            if (firstIssue) selectIssue(firstIssue.id);
+          });
+          row.addEventListener("mouseenter", () => {
+            parent.postMessage({ pluginMessage: { type: "hover-node", nodeId: group.nodeId } }, "*");
+          });
+          row.addEventListener("mouseleave", () => {
+            parent.postMessage({ pluginMessage: { type: "hover-clear" } }, "*");
+          });
+          issuesEl.appendChild(row);
+        });
+      }
+
+      function renderVariables() {
+        variablesEl.innerHTML = "";
+        if (!state.selectedIssueId) {
+          const empty = document.createElement("div");
+          empty.className = "empty";
+          empty.textContent = "Select an issue to view relevant local variables.";
+          variablesEl.appendChild(empty);
+          return;
+        }
+        const issue = state.issues.find((item) => item.id === state.selectedIssueId);
+        if (!issue) {
+          const empty = document.createElement("div");
+          empty.className = "empty";
+          empty.textContent = "No issue selected.";
+          variablesEl.appendChild(empty);
+          return;
+        }
+        const requiredType = issueTypeMap[issue.property];
+        const variables = state.variables.filter((variable) => variable.resolvedType === requiredType);
+        if (!variables.length) {
+          const empty = document.createElement("div");
+          empty.className = "empty";
+          empty.textContent = "No local variables found for this property.";
+          variablesEl.appendChild(empty);
+          return;
+        }
+        variables.forEach((variable) => {
+          const row = document.createElement("div");
+          row.className = "row";
+          const title = document.createElement("div");
+          title.className = "row-title";
+          title.textContent = variable.name;
+          const sub = document.createElement("div");
+          sub.className = "row-sub";
+          sub.textContent = variable.collectionName;
+          row.appendChild(title);
+          row.appendChild(sub);
+          row.addEventListener("click", () => applyVariable(issue.id, variable.id));
+          variablesEl.appendChild(row);
+        });
+      }
+
+      function render() {
+        renderMeta();
+        renderIssues();
+        renderVariables();
+      }
+
+      window.onmessage = (event) => {
+        const message = event.data.pluginMessage;
+        if (!message) return;
+        if (message.type === "selection-meta") {
+          state.selectionCount = message.selectionCount || 0;
+          state.selectionNames = message.selectionNames || "";
+          renderMeta();
+        }
+        if (message.type === "audit") {
+          state.issues = message.issues || [];
+          state.variables = message.variables || [];
+          state.stats = message.stats || state.stats;
+          if (!state.issues.find((issue) => issue.id === state.selectedIssueId)) {
+            state.selectedIssueId = null;
+          }
+          render();
+        }
+        if (message.type === "selection-nodes") {
+          state.selectedNodes = message.selectionNodes || [];
+          renderIssues();
+        }
+        if (message.type === "selection" && message.issueId) {
+          state.selectedIssueId = message.issueId;
+          render();
+        }
+      };
+
+      render();
+    </script>
+  </body>
+</html>
